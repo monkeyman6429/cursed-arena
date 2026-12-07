@@ -34,14 +34,20 @@ Pop-Location
 
 # 3. Regenerate the Quest wrapper with the new version and build + sign it.
 node (Join-Path $PSScriptRoot 'gen-twa.js') "$root\twa" 'https://monkeyman6429.github.io/cursed-arena/manifest.webmanifest' $name "$root\signing\cursedarena.keystore" "$root\signing\passwords.json"
+# (Gradle is run directly: current Node refuses to spawn gradlew.bat from `bubblewrap build`.)
 $p = Get-Content "$root\signing\passwords.json" | ConvertFrom-Json
-$env:BUBBLEWRAP_KEYSTORE_PASSWORD = $p.keystorePassword; $env:BUBBLEWRAP_KEY_PASSWORD = $p.keyPassword
-Push-Location "$root\twa"
-bubblewrap build --skipPwaValidation
-if ($LASTEXITCODE -ne 0) { throw 'bubblewrap build failed' }
-Pop-Location
+$g = Start-Process -FilePath "$root\twa\gradlew.bat" -ArgumentList 'assembleRelease','--no-daemon','--console=plain' -WorkingDirectory "$root\twa" -NoNewWindow -Wait -PassThru
+if ($g.ExitCode -ne 0) { throw 'gradle build failed' }
+$bt = Join-Path $sdk 'build-tools\34.0.0'
+$unsigned = "$root\twa\app\build\outputs\apk\release\app-release-unsigned.apk"
+$aligned = "$root\twa\app-release-aligned.apk"
 $apk = Join-Path $root "CursedArena-$name.apk"
-Copy-Item "$root\twa\app-release-signed.apk" $apk -Force
+& "$bt\zipalign.exe" -f -p 4 $unsigned $aligned
+if ($LASTEXITCODE -ne 0) { throw 'zipalign failed' }
+& "$bt\apksigner.bat" sign --ks "$root\signing\cursedarena.keystore" --ks-key-alias $p.alias --ks-pass "pass:$($p.keystorePassword)" --key-pass "pass:$($p.keyPassword)" --out $apk $aligned
+if ($LASTEXITCODE -ne 0) { throw 'apksigner failed' }
+& "$bt\apksigner.bat" verify $apk
+if ($LASTEXITCODE -ne 0) { throw 'signature verification failed' }
 
 # 4. Share copy in Downloads, then install on the headset if one is connected.
 $dl = Join-Path $env:USERPROFILE 'Downloads'
