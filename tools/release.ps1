@@ -15,12 +15,12 @@ $env:BW_CORE = "$node\node_modules\@meta-quest\bubblewrap-cli\node_modules\@meta
 
 # 1. Version: +0.1 per update (1.0 -> 1.1 -> ...), versionCode = versionName x 10.
 $vf = Join-Path $repo 'version.json'
-$v = Get-Content $vf -Raw | ConvertFrom-Json
+$v = [IO.File]::ReadAllText($vf, [Text.Encoding]::UTF8) | ConvertFrom-Json
 if (-not $NoBump) {
   $code = [int]$v.versionCode + 1
   $v.versionCode = $code
   $v.versionName = ('{0:0.0}' -f ($code / 10)).Replace(',', '.')
-  ($v | ConvertTo-Json) | Set-Content -Encoding utf8 $vf
+  [IO.File]::WriteAllText($vf, ($v | ConvertTo-Json), (New-Object Text.UTF8Encoding $false)) # UTF-8, no BOM
 }
 $name = $v.versionName
 Write-Host "== Cursed Arena v$name (code $($v.versionCode))"
