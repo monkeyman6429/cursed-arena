@@ -346,7 +346,11 @@ export class NetBattle {
     const atk = this.opponent.def.attacks.find((a) => a.id === id);
     this.onMessage?.(`${this.opponent.def.name.split(' ').pop()}: ${(atk?.name ?? id).toUpperCase()}${bf ? '!' : ''}`);
 
-    if (id === 'blue' || id === 'red') {
+    if (id === 'purple') {
+      this.fx.push(new Bolt(cs, from.clone().setY(1.3), to, 0xa855f7, 0.6, cs.o.purple.radius));
+    } else if (id === 'manji') {
+      cs._burst(from.clone().setY(0.5), 0xf59e0b, 150, 4, 3);
+    } else if (id === 'blue' || id === 'red') {
       const blue = id === 'blue';
       this.fx.push(new Bolt(cs, hand, to, blue ? 0x60a5fa : 0xef4444, blue ? 0.7 : 0.3, 0.15 + 0.2 * c));
     } else if (id === 'dismantle' || id === 'cleave') {

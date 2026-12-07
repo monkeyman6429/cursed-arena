@@ -424,9 +424,12 @@ export class KeyboardPoseSource {
     this.chopAt = -Infinity;
     this.punchAt = -Infinity;
     this.punchLate = false;
+    this.purpleMergeAt = -Infinity;
+    this.kickAt = -Infinity;
     this._down = (e) => {
       if (e.repeat) return;
       const now = performance.now() / 1000;
+      if (e.code === 'KeyK') this.kickAt = now;
       if (e.code === 'KeyE') this.slashAt = now;
       if (e.code === 'KeyR') this.chopAt = now;
       if (e.code === 'KeyT') { this.punchAt = now; this.punchLate = false; }
@@ -435,6 +438,7 @@ export class KeyboardPoseSource {
     };
     this._up = (e) => {
       if (e.code === 'KeyF') this.fistReleasedAt = performance.now() / 1000;
+      if (e.code === 'KeyP') this.purpleMergeAt = performance.now() / 1000;
       this.held.delete(e.code);
     };
     addEventListener('keydown', this._down);
@@ -457,6 +461,23 @@ export class KeyboardPoseSource {
     if (this.held.has('KeyG') && this.domainStyle === 'sukuna') { // Enma mudra: palms together at chest
       placeHand(out.left.joints, HAND_SHAPES.ENMA, 'left', _d.set(-0.04, -0.3, -0.3), 'facein', out.head);
       placeHand(out.right.joints, HAND_SHAPES.ENMA, 'right', _d.set(0.04, -0.3, -0.3), 'facein', out.head);
+      return true;
+    }
+    // Hollow Purple: hold P = Blue (left pinch) and Red (right fist) held wide apart;
+    // release P = the hands slam together over 0.2 s
+    const um = now - this.purpleMergeAt;
+    if (this.held.has('KeyP') || (um >= 0 && um < 0.7)) {
+      const x = this.held.has('KeyP') ? 0.3 : THREE.MathUtils.lerp(0.3, 0.07, smoothstep(Math.min(1, um / 0.2)));
+      placeHand(out.left.joints, HAND_SHAPES.PINCH, 'left', _d.set(-x, -0.25, -0.35), 'up', out.head);
+      placeHand(out.right.joints, HAND_SHAPES.FIST, 'right', _d.set(x, -0.25, -0.35), 'up', out.head);
+      return true;
+    }
+    // Manji Kick: K = both fists up in guard for 0.15 s, then both thrown down 0.4 m in 0.12 s
+    const uk = now - this.kickAt;
+    if (uk >= 0 && uk < 0.45) {
+      const y = -0.2 - 0.4 * (uk < 0.15 ? 0 : smoothstep((uk - 0.15) / 0.12));
+      placeHand(out.left.joints, HAND_SHAPES.FIST, 'left', _d.set(-0.15, y, -0.3), 'up', out.head);
+      placeHand(out.right.joints, HAND_SHAPES.FIST, 'right', _d.set(0.15, y, -0.3), 'up', out.head);
       return true;
     }
     placeHand(out.left.joints, HAND_SHAPES.RELAXED, 'left', _d.set(-0.22, -0.4, -0.3), 'up', out.head);
@@ -695,6 +716,62 @@ class RedShot {
   dispose() { this.cs._removeCore(this.core); }
 }
 
+/**
+ * Hollow Purple: Blue's attraction and Red's repulsion collide into imaginary mass.
+ * A huge, slow-ish sphere that erases everything it passes through: rubble is deleted
+ * outright, fighters are hit once each (it pierces and keeps going). Nothing stops it;
+ * not even Infinity, since it erases the space Infinity lives in.
+ */
+class PurpleOrb {
+  constructor(cs, origin, dir, ceFraction, atk) {
+    Object.assign(this, { cs, ceFraction, atk });
+    this.pos = origin.clone();
+    this.dir = dir.clone();
+    this.traveled = 0;
+    this.hit = new Set();
+    this.core = cs._makeCore(0xa855f7, cs.o.purple.radius * 0.6, origin);
+    this.shell = cs._makeCore(0xf0abfc, cs.o.purple.radius, origin);
+    this.shell.material.opacity = 0.25;
+  }
+  update(dt) {
+    const cs = this.cs, o = cs.o.purple;
+    const dist = o.speed * dt;
+    const steps = Math.max(1, Math.ceil(dist / 0.3));
+    for (let s = 0; s < steps; s++) {
+      this.pos.addScaledVector(this.dir, dist / steps);
+      this.traveled += dist / steps;
+      for (const b of [...cs.bodies]) {
+        if (this.hit.has(b) || b.distanceTo(this.pos) > o.radius) continue;
+        this.hit.add(b);
+        if (b.fighter) {
+          cs._damage(b, cs._damageFor(this.atk, b, { ceFraction: this.ceFraction }), this.atk);
+          b.applyImpulse(_b.copy(this.dir).setY(0.25).normalize().multiplyScalar(o.impulse));
+          cs._burst(b.center(_a), 0xc084fc, 300, 7, 2.5);
+        } else {
+          cs._erase(b); // matter in its path simply stops existing
+        }
+      }
+    }
+    // Swirl of red and blue motes being torn into the violet core
+    for (let i = 0; i < Math.ceil(700 * dt); i++) {
+      const p = _a.copy(this.pos).addScaledVector(randUnit(_b), o.radius * rand(0.9, 1.6));
+      const v = _c.subVectors(this.pos, p).multiplyScalar(1 / 0.3).addScaledVector(this.dir, o.speed);
+      cs.particles.emit(p, v, i % 3 === 0 ? 0x3b82f6 : i % 3 === 1 ? 0xef4444 : 0xe9d5ff, 0.3, 1, 0);
+    }
+    const pulse = 1 + 0.08 * Math.sin(cs.time * 40);
+    this.core.position.copy(this.pos);
+    this.shell.position.copy(this.pos);
+    this.core.scale.setScalar(o.radius * 0.6 * pulse);
+    this.shell.scale.setScalar(o.radius * pulse);
+    if (this.traveled > o.range || Math.hypot(this.pos.x, this.pos.z) > cs.o.arenaRadius + 2) {
+      cs._burst(this.pos, 0xa855f7, 300, 6, 2);
+      return false;
+    }
+    return true;
+  }
+  dispose() { this.cs._removeCore(this.core); this.cs._removeCore(this.shell); }
+}
+
 /** Dismantle (horizontal) / Cleave (vertical) blade made of particles. */
 class Slash {
   constructor(cs, kind, origin, dir, ceFraction, atk) {
@@ -768,6 +845,7 @@ const TECHNIQUES = {
         if (e.type === 'start') cs._beginBlueCharge(h);
         else cs._releaseBlue(e.lost);
       }
+      if (e.gesture === 'FIST' && e.type === 'end' && cs.fistSpent) { cs.fistSpent = false; return; } // went into Purple
       if (e.gesture === 'FIST' && e.type === 'end' && !e.lost && e.duration >= o.armTime) {
         cs.redWindow = { until: e.time + o.releaseWindow, charge: clamp(e.duration / o.fullChargeTime, 0.3, 1) };
       }
@@ -778,10 +856,13 @@ const TECHNIQUES = {
     },
     frame(cs, dt) {
       cs._updateBlueCharge(dt);
+      cs._updatePurple(dt);
       const r = cs.hands.right;
       const held = r.valid ? r.recognizer.heldFor('FIST', cs.poseTime) : 0;
-      cs.chargeLevel = cs.blueCharge ? cs.blueCharge.charge : clamp(held / cs.o.red.fullChargeTime, 0, 1);
-      if (held >= cs.o.red.armTime) { // armed Red: crackling red sparks around the fist
+      cs.chargeLevel = cs.blueCharge ? cs.blueCharge.charge
+        : cs.purple ? clamp((cs.poseTime - cs.purple.since) / cs.o.purple.armTime, 0, 1)
+        : clamp(held / cs.o.red.fullChargeTime, 0, 1);
+      if (held >= cs.o.red.armTime && !cs.purple?.armed) { // armed Red: crackling red sparks around the fist
         cs._handWorld(r, r.features.palmCenter, _d);
         for (let i = 0; i < Math.ceil(250 * dt); i++) {
           cs.particles.emit(_a.copy(_d).addScaledVector(randUnit(_b), 0.1), _b.multiplyScalar(0.6), 0xef4444, 0.2, 2, 0);
@@ -818,7 +899,9 @@ const TECHNIQUES = {
     //   (body, then a delayed cursed-energy wave).
     // Black Flash: the same punch, but the fist clenches at the last instant, within
     //   blackFlashWindow of the punch reaching speed. Rewarded with 2.5× power + "the zone".
+    // Manji Kick: from a two-fist guard, both fists thrown down together (see _checkKick)
     onHandSample(cs, h) {
+      if (h.side === 'right') cs._checkKick(); // right is sampled after left: both are fresh
       const o = cs.o.punch, v = h.velBody, t = cs.poseTime;
       const other = cs.hands[h.side === 'left' ? 'right' : 'left'];
       const fwd = -v.z;
@@ -869,6 +952,20 @@ export const COMBAT_DEFAULTS = {
     divergentDelay: 0.18,   // s between the body hit and the cursed-energy wave
     impulse: 400, blackFlashImpulse: 900,
   },
+  purple: {
+    apart: 0.30,            // m between palms while holding Blue (left) + Red (right)
+    armTime: 0.4,           // s both must be held apart before they ignite
+    merge: 0.18,            // m: palms this close = the two collide → Purple
+    graceTime: 0.25,        // s a sign may flicker off before the arming is lost
+    speed: 14, range: 30, radius: 1.1, impulse: 1400,
+  },
+  kick: {
+    minSpeed: 2.0,          // m/s both fists must drop at simultaneously
+    maxOffAxis: 0.9,        // horizontal speed allowed relative to the drop
+    rearmSpeed: 1.0, rearmDwell: 0.2,
+    reach: 2.8, coneDeg: 50,
+    impulse: 650, lift: 0.3,// hard knockback (fighters stay grounded; rubble does fly)
+  },
   dismantle: { speed: 18, range: 24, width: 1.6, hitPad: 0.15 },
   cleave: { speed: 12, range: 10, width: 2.0, hitPad: 0.2 },
   physics: { gravity: 9.81, fighterFriction: 0.8, rubbleFriction: 0.6, restitution: 0.25, airDrag: 0.2 },
@@ -902,6 +999,9 @@ export class CombatSystem {
     this.chargeLevel = 0;
     this.blueCharge = null;
     this.redWindow = null;
+    this.purple = null;     // { since, armed, lastSeen, blue, red } while Blue + Red are held apart
+    this.fistSpent = false; // the right fist went into Purple: its release must not also fire Red
+    this.kickArmed = true;
     this.timers = [];       // { at, fn } delayed effects (Divergent Fist's second impact)
     this.transients = [];   // { mesh, until } short-lived meshes (black lightning)
     this.zoneUntil = -Infinity;
@@ -1283,6 +1383,144 @@ export class CombatSystem {
     this._burst(shot.pos, 0xfff1f2, 120, 5, 3);
   }
 
+  /* ---------- Gojo: Hollow Purple ----------
+     1. Left PINCH (Blue) + right FIST (Red), palms ≥ apart: after armTime both ignite
+        (a blue core on the left pinch, a red core on the right fist).
+     2. Bring the hands together: palms within `merge` → the cores collide → fire.
+     Either sign may flicker off for graceTime (webcam noise) without losing the arming. */
+  _updatePurple(dt) {
+    const o = this.o.purple, t = this.poseTime;
+    const L = this.hands.left, R = this.hands.right;
+    const signs = L.valid && R.valid && L.recognizer.isActive('PINCH') && R.recognizer.isActive('FIST');
+    const gap = signs ? L.features.palmCenter.distanceTo(R.features.palmCenter) : Infinity;
+    let p = this.purple;
+
+    if (!p) {
+      if (signs && gap >= o.apart && !this.blueCharge && t >= (this.purpleDeniedUntil ?? 0)) {
+        p = this.purple = { since: t, armed: false, lastSeen: t };
+      }
+      else return;
+    }
+    if (signs) p.lastSeen = t;
+    else if (t - p.lastSeen > o.graceTime) { this._cancelPurple(true); return; }
+
+    if (!p.armed && signs) {
+      if (gap < o.apart) { p.since = t; return; }        // must be held apart first
+      if (t - p.since >= o.armTime) {
+        const atk = this._attack('purple');
+        if (!this._canCast(atk, atk?.ceCost)) { this._cancelPurple(false); this.purpleDeniedUntil = t + 1.5; return; }
+        p.armed = true;
+        p.blue = this._makeCore(0x60a5fa, 0.08, this._handWorld(L, L.features.pinchPoint, _a));
+        p.red = this._makeCore(0xef4444, 0.08, this._handWorld(R, R.features.palmCenter, _a));
+      }
+      return;
+    }
+    if (!p.armed) return;
+
+    // Armed: cores ride the hands, motes spiral in
+    if (L.valid) this._handWorld(L, L.features.pinchPoint, p.blue.position);
+    if (R.valid) this._handWorld(R, R.features.palmCenter, p.red.position);
+    for (const [core, color] of [[p.blue, 0x60a5fa], [p.red, 0xef4444]]) {
+      core.scale.setScalar(0.08 * (1 + 0.15 * Math.sin(this.time * 35)));
+      for (let i = 0; i < Math.ceil(200 * dt); i++) {
+        const q = _a.copy(core.position).addScaledVector(randUnit(_b), 0.2);
+        this.particles.emit(q, _c.subVectors(core.position, q).multiplyScalar(1 / 0.2), color, 0.2, 0, 0);
+      }
+    }
+    if (signs && gap <= o.merge) this._firePurple();
+  }
+
+  _cancelPurple(fizzle) {
+    const p = this.purple;
+    if (!p) return;
+    this.purple = null;
+    for (const core of [p.blue, p.red]) {
+      if (!core) continue;
+      if (fizzle) this._burst(core.position, 0x9ca3af, 30, 1.5, 3);
+      this._removeCore(core);
+    }
+  }
+
+  _firePurple() {
+    const p = this.purple, atk = this._attack('purple');
+    if (!this._canCast(atk, atk?.ceCost)) { this._cancelPurple(true); return; }
+    const ceFraction = this._spend(atk, atk.ceCost);
+    const origin = new THREE.Vector3().addVectors(p.blue.position, p.red.position).multiplyScalar(0.5);
+    this._cancelPurple(false);
+    this.fistSpent = true;  // releasing this fist later is not a Red
+    this.redWindow = null;
+    const dir = this._headForward(new THREE.Vector3());
+    this._aim(origin, dir, false);
+    origin.addScaledVector(dir, this.o.purple.radius + 0.3); // spawn just clear of the caster
+    this.projectiles.push(new PurpleOrb(this, origin, dir, ceFraction, atk));
+    this._burst(origin, 0xe9d5ff, 250, 6, 3);
+    this.onCast?.({ attack: atk, charge: 1, ceSpent: atk.ceCost });
+  }
+
+  /** Remove a non-fighter body from the world (Hollow Purple erases matter). */
+  _erase(b) {
+    this.bodies.splice(this.bodies.indexOf(b), 1);
+    this._burst(b.pos, 0xd8b4fe, 60, 3, 3);
+    this.scene.remove(b.mesh);
+    b.mesh.geometry.dispose();
+  }
+
+  /* ---------- Yuji: Manji Kick ----------
+     Legs aren't tracked, so the kick is read from the arms: from a two-fist guard, both
+     fists are thrown down at the same instant (the counter-swing of a high kick).
+     Arm-swing walking alternates hands, so it can't trigger this. */
+  _checkKick() {
+    const o = this.o.kick, L = this.hands.left, R = this.hands.right, t = this.poseTime;
+    if (!L.valid || !R.valid) return;
+    const still = Math.max(L.velBody.length(), R.velBody.length()) < o.rearmSpeed;
+    if (still) {
+      this.kickStillSince ??= t;
+      if (t - this.kickStillSince >= o.rearmDwell) this.kickArmed = true;
+    } else this.kickStillSince = null;
+    if (!this.kickArmed) return;
+    if (!L.recognizer.isActive('FIST') || !R.recognizer.isActive('FIST')) return;
+    const drop = (v) => -v.y > o.minSpeed && Math.hypot(v.x, v.z) < o.maxOffAxis * -v.y;
+    if (drop(L.velBody) && drop(R.velBody)) {
+      this.kickArmed = false;
+      for (const h of [L, R]) { h.swingArmed = false; h.punchStart = null; } // it's not also a punch
+      this._castKick();
+    }
+  }
+
+  _castKick() {
+    const o = this.o.kick, atk = this._attack('manji');
+    if (!this._canCast(atk, atk?.ceCost)) return;
+    const ceFraction = this._spend(atk, atk.ceCost);
+    const head = this._headWorld(new THREE.Vector3());
+    const dir = this._headForward(new THREE.Vector3());
+
+    let target = this._sureTarget(), best = Infinity;
+    if (!target) for (const b of this.bodies) {
+      if (!b.fighter || b.fighter.hp <= 0) continue;
+      const to = b.center(_b).sub(head).setY(0);
+      const reach = to.length() - b.radius;
+      if (reach < o.reach && reach < best && dir.angleTo(to) < o.coneDeg * DEG) { best = reach; target = b; }
+    }
+    this.onCast?.({ attack: atk, charge: 1, ceSpent: atk.ceCost });
+
+    // The kick's arc: a rising crescent of amber sparks from the floor up in front of you
+    const side = new THREE.Vector3().crossVectors(UP, dir).normalize();
+    const foot = head.clone().setY(0.1).addScaledVector(dir, 0.6);
+    for (let i = 0; i < 160; i++) {
+      const a = (i / 159) * Math.PI * 0.75;
+      const p = _a.copy(foot).addScaledVector(dir, Math.sin(a) * 1.2).addScaledVector(UP, (1 - Math.cos(a)) * 1.1).addScaledVector(side, rand(-0.1, 0.1));
+      this.particles.emit(p, _c.copy(dir).multiplyScalar(2).addScaledVector(UP, 2), i % 4 ? 0xf59e0b : 0xffffff, rand(0.15, 0.3), 3, 0);
+    }
+    if (!target) return; // whiff
+    if (this._infinityBlocks(target)) { this._blocked(target, target.center(_a), atk); return; }
+
+    const hitPoint = target.center(new THREE.Vector3()).addScaledVector(dir, -target.radius);
+    this._damage(target, this._damageFor(atk, target, { ceFraction }), atk);
+    target.applyImpulse(_b.copy(dir).setY(o.lift).normalize().multiplyScalar(o.impulse));
+    this._burst(hitPoint, 0xf59e0b, 220, 6, 3);
+    this._burst(hitPoint, 0xffffff, 60, 4, 4);
+  }
+
   /* ---------- Sukuna: Dismantle / Cleave ---------- */
   _castSlash(kind, h) {
     const atk = this._attack(kind);
@@ -1382,6 +1620,7 @@ export class CombatSystem {
     this.timers = [];
     for (const p of this.projectiles) p.dispose();
     if (this.blueCharge) this._removeCore(this.blueCharge.core);
+    this._cancelPurple(false);
     for (const b of this.bodies) if (!b.fighter) { this.scene.remove(b.mesh); b.mesh.geometry.dispose(); }
     this.particles.dispose();
     this.projectiles = [];

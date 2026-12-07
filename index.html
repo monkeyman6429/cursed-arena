@@ -93,7 +93,7 @@
       <div>Input: <span id="hud-input">keyboard</span></div>
       <div>Speed: <span id="hud-speed">0.0</span> m/s · swing <span id="hud-swing">0%</span></div>
       <div>Hold W: pump arms · Space: two-hand thrust (dash, 10 CE) · Esc: leave</div>
-      <div>Gojo: hold Q = pinch (Blue) · hold F, release = fist→open (Red) · Sukuna: E = horizontal swing (Dismantle) · R = chop (Cleave) · Yuji: T = punch (Divergent Fist) · Y = late-clench punch (Black Flash)</div>
+      <div>Gojo: hold Q = pinch (Blue) · hold F, release = fist→open (Red) · hold P, release = Blue + Red merge (Hollow Purple) · Sukuna: E = horizontal swing (Dismantle) · R = chop (Cleave) · Yuji: T = punch (Divergent Fist) · Y = late-clench punch (Black Flash) · K = both fists down (Manji Kick)</div>
       <div>Hold G: both hands form your domain sign</div>
       <div class="text-slate-300">Hands: L <span id="hud-gl">—</span> · R <span id="hud-gr">—</span></div>
       <div class="text-slate-300">Domain: <span id="hud-domain">—</span></div>
@@ -137,7 +137,8 @@ const CHARACTERS = [
       // ceCost is for a full charge; partial charges pay proportionally
       { id: 'blue',   name: 'Lapse: Blue',     ceCost: 150, damage: 90,  cooldown: 3, gesture: 'PINCH (right): hold to charge, release' },
       { id: 'red',    name: 'Reversal: Red',   ceCost: 200, damage: 140, cooldown: 4, gesture: 'FIST → OPEN (right)' },
-      { id: 'purple', name: 'Hollow: Purple',  ceCost: 600, damage: 400, cooldown: 20, gesture: 'GESTURE_TWO_HAND_MERGE' },
+      // Pierces everything (Infinity included) and erases rubble in its path
+      { id: 'purple', name: 'Hollow: Purple',  ceCost: 600, damage: 400, cooldown: 20, gesture: 'Left PINCH + right FIST held apart, then bring hands together' },
     ],
     domain: {
       id: 'unlimited_void', name: 'Unlimited Void',
@@ -178,7 +179,8 @@ const CHARACTERS = [
     attacks: [
       // Two hits: 40 % on contact, 60 % as a delayed cursed-energy wave
       { id: 'divergent', name: 'Divergent Fist', ceCost: 60,  damage: 70,  cooldown: 1.0, gesture: 'Fast punch, fist already closed' },
-      { id: 'manji',     name: 'Manji Kick',     ceCost: 80,  damage: 90,  cooldown: 2,   gesture: 'TODO' },
+      // Legs aren't tracked: the kick is the arms' counter-swing. Heavy knockback.
+      { id: 'manji',     name: 'Manji Kick',     ceCost: 80,  damage: 90,  cooldown: 2,   gesture: 'Both fists up in guard, then throw both down together' },
       // Same punch, clench at the last instant. 2.5× Divergent's damage; landing one opens "the zone"
       { id: 'blackflash',name: 'Black Flash',    ceCost: 60,  damage: 175, cooldown: 1.0, gesture: 'Fast punch, clench at impact' },
     ],
