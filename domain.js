@@ -195,6 +195,10 @@ export const DOMAIN_DEFAULTS = {
   signHold: 0.6,     // s the two-hand sign must be held
   signEnter: 0.8, signExit: 0.5,
   burnout: 3,        // s all techniques are locked after the domain ends
+  // Online: a mirror shows a remote opponent's domain closing around the local player.
+  // It never pays CE or deals damage (the caster's client does); it traps and stuns
+  // the local player, whose { pos, vel, center(), fighter } stand-in is the target.
+  mirror: false,
 };
 
 export class DomainSystem {
@@ -235,7 +239,7 @@ export class DomainSystem {
     if (this.skyMat) this.skyMat.uniforms.uTime.value = this.floorMat.uniforms.uTime.value = this.time;
 
     switch (this.phase) {
-      case 'idle': this._watchSign(dt); break;
+      case 'idle': if (!this.o.mirror) this._watchSign(dt); break;
       case 'expanding': this._expanding(dt); break;
       case 'active': this._active(dt); break;
       case 'collapsing': this._collapsing(dt); break;
@@ -263,15 +267,27 @@ export class DomainSystem {
     }
     this.ceFraction = this.player.ce / this.player.def.stats.maxCE;
     this.player.ce -= this.def.ceCost;
-    this.center.set(this.rig.position.x + this.combat.pose.head.pos.x, 0, this.rig.position.z + this.combat.pose.head.pos.z);
+    this.combat._headWorld(this.center).setY(0); // head pose is rig-local; the rig may be turned
+    this._beginExpansion();
+    return true;
+  }
 
+  /** Mirror only: the remote caster expanded at (x, z). */
+  expandAt(x, z, ceFraction = 1) {
+    if (this.phase !== 'idle' || !this.def) return false;
+    this.ceFraction = ceFraction;
+    this.center.set(x, 0, z);
+    this._beginExpansion();
+    return true;
+  }
+
+  _beginExpansion() {
     this._snapshotEnv();
     this._buildVisuals();
     this.phase = 'expanding';
     this.t = 0;
     this.onFlash?.(this.style.edge);
     this.onPhase?.('expanding', this.def);
-    return true;
   }
 
   _expanding(dt) {
@@ -308,17 +324,18 @@ export class DomainSystem {
       const vn = b.vel.x * nx + b.vel.z * nz;
       if (vn > 0) { b.vel.x -= vn * nx; b.vel.z -= vn * nz; }
     };
-    this.combat.constraints.push(this._constraint);
-
-    // Sure-hit
-    this.combat.sureHit = { target: this.target, by: this.player };
+    // Sure-hit. A mirror traps the local player directly (in _active) and leaves combat alone.
+    if (!this.o.mirror) {
+      this.combat.constraints.push(this._constraint);
+      this.combat.sureHit = { target: this.target, by: this.player };
+    }
     const f = this.target.fighter;
     f.status ??= {};
     if (this.def.sureHit?.type === 'stun') {
       f.status.stunned = true;
-      this.stunRing = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.025, 8, 48),
+      if (!this.o.mirror) this.stunRing = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.025, 8, 48),
         new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-      this.scene.add(this.stunRing);
+      if (this.stunRing) this.scene.add(this.stunRing);
     }
     if (this.def.sureHit?.type === 'slice') {
       // CE scaling is locked in at cast time; sure-hit ignores the defense stat
@@ -334,12 +351,15 @@ export class DomainSystem {
     this.trapLimit = Math.max(this.o.trapRadius, this.trapLimit - this.o.pullInSpeed * dt);
     const ps = this.combat.particles;
     const tc = this.target.center(_c);
+    if (this.o.mirror) this._constraint(this.target);
 
     if (this.def.sureHit?.type === 'stun') {
       // Unlimited Void: infinite information. Halo spins, light streams into the head.
-      this.stunRing.position.set(tc.x, tc.y + 0.85, tc.z);
-      this.stunRing.rotation.x = Math.PI / 2 + Math.sin(this.time * 3) * 0.3;
-      this.stunRing.rotation.z = this.time * 4;
+      if (this.stunRing) {
+        this.stunRing.position.set(tc.x, tc.y + 0.85, tc.z);
+        this.stunRing.rotation.x = Math.PI / 2 + Math.sin(this.time * 3) * 0.3;
+        this.stunRing.rotation.z = this.time * 4;
+      }
       for (let i = 0; i < Math.ceil(200 * dt); i++) {
         const p = _a.copy(tc).addScaledVector(randUnit(_b), 1.6);
         ps.emit(p, _b.copy(tc).setY(tc.y + 0.8).sub(p).multiplyScalar(1 / 0.4), i % 2 ? 0xe0f2fe : 0x60a5fa, 0.4, 0, 0);
@@ -348,7 +368,7 @@ export class DomainSystem {
 
     if (this.def.sureHit?.type === 'slice') {
       // Malevolent Shrine: Dismantle + Cleave on everything, nonstop. Ticks can't miss.
-      this.combat._damage(this.target, this.sliceDps * dt, { id: this.def.id, name: this.def.name }, true);
+      if (!this.o.mirror) this.combat._damage(this.target, this.sliceDps * dt, { id: this.def.id, name: this.def.name }, true);
       this.sliceTimer -= dt;
       if (this.sliceTimer <= 0) {
         this.sliceTimer = rand(0.05, 0.12);
@@ -401,14 +421,15 @@ export class DomainSystem {
       this._teardown();
       this.phase = 'idle';
       // Burnout: the caster's technique is fried for a moment
-      for (const a of this.player.def.attacks) this.player.cooldowns[a.id] = Math.max(this.player.cooldowns[a.id] ?? 0, this.o.burnout);
+      if (!this.o.mirror) for (const a of this.player.def.attacks) this.player.cooldowns[a.id] = Math.max(this.player.cooldowns[a.id] ?? 0, this.o.burnout);
       this.cooldown = this.def.cooldown ?? 30;
       this.onPhase?.('ended', this.def);
     }
   }
 
   _releaseTarget() {
-    if (this._constraint) this.combat.constraints.splice(this.combat.constraints.indexOf(this._constraint), 1);
+    const ci = this.combat.constraints.indexOf(this._constraint);
+    if (ci >= 0) this.combat.constraints.splice(ci, 1);
     this._constraint = null;
     if (this.combat.sureHit?.by === this.player) this.combat.sureHit = null;
     if (this.target.fighter.status) this.target.fighter.status.stunned = false;

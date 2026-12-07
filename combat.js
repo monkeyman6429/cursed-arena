@@ -884,10 +884,10 @@ export class CombatSystem {
    * @param {{read(sample):boolean}} p.poseSource
    */
   constructor({ scene, rig, camera, player, poseSource, isLocomoting = () => false,
-    onCast, onHit, onDenied, onKO, onGesture, ...overrides }) {
+    onCast, onHit, onDenied, onKO, onGesture, onBlocked, ...overrides }) {
     this.o = structuredClone(COMBAT_DEFAULTS);
     for (const [k, v] of Object.entries(overrides)) this.o[k] = typeof v === 'object' ? { ...this.o[k], ...v } : v;
-    Object.assign(this, { scene, rig, camera, player, poseSource, isLocomoting, onCast, onHit, onDenied, onKO, onGesture });
+    Object.assign(this, { scene, rig, camera, player, poseSource, isLocomoting, onCast, onHit, onDenied, onKO, onGesture, onBlocked });
     this.particles = new ParticleSystem(scene);
     this.bodies = [];
     this.projectiles = [];
@@ -1168,7 +1168,9 @@ export class CombatSystem {
     return !!f && f.def.passive?.id === 'infinity' && f.ce > 0.2 * f.def.stats.maxCE && this._sureTarget() !== b;
   }
   _blocked(b, p, atk) {
-    b.fighter.ce = Math.max(0, b.fighter.ce - (atk?.ceCost ?? 100) * 1.5);
+    const drain = (atk?.ceCost ?? 100) * 1.5;
+    b.fighter.ce = Math.max(0, b.fighter.ce - drain);
+    this.onBlocked?.({ target: b.fighter, drain, attack: atk });
     this._burst(p, 0xe0f2fe, 60, 2, 5);
     this.onDenied?.(atk, 'infinity');
   }

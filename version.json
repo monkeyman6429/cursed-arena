@@ -1,5 +1,5 @@
-{
-  "versionName": "1.0",
-  "versionCode": 10,
-  "notes": "Each update adds 0.1 to versionName; versionCode = versionName × 10 (Android needs an increasing integer)."
+﻿{
+    "versionName":  "1.1",
+    "versionCode":  11,
+    "notes":  "Each update adds 0.1 to versionName; versionCode = versionName Ã— 10 (Android needs an increasing integer)."
 }
