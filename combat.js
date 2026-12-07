@@ -274,11 +274,41 @@ function bodyToRig(target, head, x, y, z) {
   return target.set(x, y, z).applyAxisAngle(UP, head.yaw).add(head.pos);
 }
 
-/** WebXR articulated hands. Reuses XRHandSource's handedness → index map. */
+/**
+ * Controllers have no fingers, so their buttons choose a hand shape and the grip pose places it:
+ *   nothing held = open hand · trigger = pinch · trigger + grip = fist · grip only = relaxed
+ *   A / X (or B / Y) = the character's domain hand sign (crossed fingers, or Enma mudra facing in)
+ * The real recogniser then runs on these joints, so every technique works the same way.
+ */
+export function controllerShape(gamepad, domainStyle) {
+  const b = gamepad?.buttons ?? [];
+  const on = (i) => !!b[i] && (b[i].pressed || b[i].value > 0.5);
+  if (on(4) || on(5)) {
+    if (domainStyle === 'gojo') return { shape: HAND_SHAPES.CROSSED, orient: 'up' };
+    if (domainStyle === 'sukuna') return { shape: HAND_SHAPES.ENMA, orient: 'facein' };
+  }
+  if (on(0) && on(1)) return { shape: HAND_SHAPES.FIST, orient: 'up' };
+  if (on(0)) return { shape: HAND_SHAPES.PINCH, orient: 'up' };
+  if (on(1)) return { shape: HAND_SHAPES.RELAXED, orient: 'up' };
+  return { shape: HAND_SHAPES.OPEN, orient: 'up' };
+}
+
+/** WebXR articulated hands, or controllers turned into hand poses. Reuses XRHandSource's handedness → index map. */
 export class XRPoseSource {
   constructor(renderer, camera, xrHandSource) {
     this.id = 'xr';
+    this.domainStyle = null; // set per battle: which domain sign A / X makes
+    this.gamepads = { left: null, right: null };
     Object.assign(this, { renderer, camera, xrHandSource });
+    for (let i = 0; i < 2; i++) {
+      const c = renderer.xr.getController(i);
+      c.addEventListener('connected', (e) => {
+        if (e.data.handedness in this.gamepads) this.gamepads[e.data.handedness] = e.data.hand ? null : e.data.gamepad ?? null;
+      });
+      c.addEventListener('disconnected', (e) => {
+        if (e.data?.handedness in this.gamepads) this.gamepads[e.data.handedness] = null;
+      });
+    }
   }
   read(out) {
     const xr = this.renderer.xr;
@@ -291,7 +321,18 @@ export class XRPoseSource {
       const h = out[side];
       h.valid = false;
       const i = this.xrHandSource.index[side];
-      const joints = i >= 0 ? xr.getHand(i).joints : null;
+      if (i < 0) continue;
+      const gp = this.gamepads[side];
+      if (gp) { // controller: synthesise the hand around the grip
+        const grip = xr.getControllerGrip(i);
+        if (!grip.visible) continue;
+        const { shape, orient } = controllerShape(gp, this.domainStyle);
+        // The grip origin is the centre of the closed hand; the wrist sits ~5 cm below it
+        placeHandAt(h.joints, shape, side, _a.copy(grip.position).add(_b.set(0, -0.05, 0)), orient, out.head.yaw);
+        h.valid = true;
+        continue;
+      }
+      const joints = xr.getHand(i).joints;
       if (!joints) continue;
       let ok = true;
       for (let k = 0; k < 21 && ok; k++) {
@@ -300,6 +341,20 @@ export class XRPoseSource {
         else h.joints[k].copy(jn.position); // hand group is identity under the rig → rig-local
       }
       h.valid = ok;
+    }
+    // Two controllers can't press "palms together" as closely as bare hands. For the Enma mudra
+    // (both in the face-in sign) within 35 cm, close the gap so the palms meet between them.
+    const L = out.left, R = out.right;
+    if (this.gamepads.left && this.gamepads.right && L.valid && R.valid
+      && controllerShape(this.gamepads.left, this.domainStyle).orient === 'facein'
+      && controllerShape(this.gamepads.right, this.domainStyle).orient === 'facein') {
+      const gap = _a.subVectors(R.joints[J.MIDDLE_MCP], L.joints[J.MIDDLE_MCP]);
+      const d = gap.length();
+      if (d < 0.35 && d > 0.06) {
+        gap.multiplyScalar((d - 0.06) / (2 * d)); // move each hand half the excess toward the other
+        for (const p of L.joints) p.add(gap);
+        for (const p of R.joints) p.sub(gap);
+      }
     }
     return true; // in VR, never fall back to keyboard even if hands are momentarily lost
   }
@@ -403,6 +458,18 @@ function placeHand(outJoints, shape, side, wristIn, orient, head) {
     if (orient === 'forward') { const ty = y; y = z; z = -ty; } // rotate -90° about x
     if (orient === 'facein') { const tx = x; if (side === 'right') { x = z; z = -tx; } else { x = -z; z = tx; } } // ±90° about y
     bodyToRig(outJoints[k], head, wristBody.x + x, wristBody.y + y, wristBody.z + z);
+  }
+}
+
+/** Same as placeHand, but the wrist is given directly in the rig frame (controller grips). */
+function placeHandAt(outJoints, shape, side, wristRig, orient, yaw) {
+  const w = _wrist.copy(wristRig);
+  buildHandPose(_local, shape);
+  for (let k = 0; k < 21; k++) {
+    const v = _local[k];
+    let x = side === 'left' ? -v.x : v.x, y = v.y, z = v.z;
+    if (orient === 'facein') { const tx = x; if (side === 'right') { x = z; z = -tx; } else { x = -z; z = tx; } }
+    outJoints[k].set(x, y, z).applyAxisAngle(UP, yaw).add(w);
   }
 }
 

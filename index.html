@@ -405,7 +405,63 @@ const vrHud = new CanvasPanel({ width: 1400, height: 330, meters: 1.6, interval:
 vrHud.mesh.position.set(0, 2.35, -2.4);  // above the opponent's head
 vrHud.mesh.rotation.x = 0.25;            // tilted down toward the eyes
 rig.add(vrHud.mesh);
+// How-to-play card, off to the left at chest height, angled toward the player
+const vrGuide = new CanvasPanel({ width: 900, height: 1000, meters: 0.9, interval: 0.5 });
+vrGuide.mesh.position.set(-1.15, 1.3, -0.85);
+vrGuide.mesh.rotation.set(-0.1, 0.75, 0, 'YXZ');
+rig.add(vrGuide.mesh);
 const pointers = new XRPointers(renderer, [vrMenu, vrHud]);
+
+// Controls per character. Controllers make hand shapes with their buttons
+// (see controllerShape in combat.js); bare hands use the real gestures.
+const PAD_MOVES = {
+  gojo: [
+    ['Lapse: Blue', 'Hold RIGHT trigger to charge, let go to fire'],
+    ['Reversal: Red', 'RIGHT trigger + grip (fist) for a moment, then let go of both'],
+    ['Hollow: Purple', 'LEFT trigger + RIGHT trigger+grip, hands wide apart, then slam them together'],
+    ['Domain: Unlimited Void', 'Hold A and X together (1200 CE)'],
+  ],
+  sukuna: [
+    ['Dismantle', 'Hand open (nothing held), swing sideways fast'],
+    ['Cleave', 'Hand open, chop straight down from above your head'],
+    ['Domain: Malevolent Shrine', 'Press the controllers together and hold A and X (1100 CE)'],
+  ],
+  yuji: [
+    ['Divergent Fist', 'Trigger + grip (fist), then punch fast'],
+    ['Black Flash', 'Punch with an open hand, squeeze trigger + grip right at the end'],
+    ['Manji Kick', 'Both fists (trigger + grip) up high, then throw both down together'],
+  ],
+};
+vrGuide.render = (p) => {
+  const c = CHARACTERS.find((x) => x.id === ctx.selectedId);
+  if (!c) return;
+  const pad = ctx.inputSource !== 'xr-hands';
+  p.background('rgba(11,11,20,0.9)', hex(c.color));
+  p.text(`How to play: ${c.name}`, 40, 70, 40, hex(c.color), 'left', 800, 820);
+  p.text(pad ? 'Controllers' : 'Hand tracking', 40, 112, 28, '#94a3b8', 'left', 600);
+  let y = 165;
+  const line = (title, body) => {
+    p.text(title, 40, y, 31, '#f1f5f9', 'left', 800, 820); y += 38;
+    // simple word wrap at ~820 px
+    const words = body.split(' '); let cur = '';
+    p.g.font = '500 27px system-ui, sans-serif';
+    for (const w of words) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (p.g.measureText(next).width > 820) { p.text(cur, 40, y, 27, '#cbd5e1', 'left', 500); y += 34; cur = w; }
+      else cur = next;
+    }
+    if (cur) { p.text(cur, 40, y, 27, '#cbd5e1', 'left', 500); y += 34; }
+    y += 14;
+  };
+  line('Move', 'Swing your arms like you are running. Push both hands forward fast to dash (10 CE).');
+  if (pad) {
+    line('Hand shapes', 'Trigger = pinch · Trigger + grip = fist · Let go of everything = open hand');
+    for (const [t, b] of PAD_MOVES[c.id] ?? []) line(t, b);
+  } else {
+    for (const a of c.attacks) if (a.gesture && !a.gesture.startsWith('GESTURE_')) line(a.name, a.gesture);
+    if (c.domain) line(`Domain: ${c.domain.name}`, c.domain.gesture);
+  }
+};
 let vrPage = 'main';                     // 'main' | 'join'
 let vrCode = '';
 let vrMsg = '', vrMsgUntil = 0, vrResult = null, leaveArmedUntil = 0;
@@ -503,7 +559,7 @@ vrHud.onClick = (id) => {
 };
 
 // Debug hook for checking the VR panels without a headset: open index.html#vrdebug
-if (location.hash === '#vrdebug') window.vrDebug = { vrMenu, vrHud, ctx, dispatch: (e) => dispatch(e), setPage: (pg, code = '') => { vrPage = pg; vrCode = code; } };
+if (location.hash === '#vrdebug') window.vrDebug = { vrMenu, vrHud, vrGuide, ctx, dispatch: (e) => dispatch(e), setPage: (pg, code = '') => { vrPage = pg; vrCode = code; } };
 
 function updateVRUI(t) {
   const xr = renderer.xr.isPresenting;
@@ -512,9 +568,14 @@ function updateVRUI(t) {
   vrMenu.mesh.visible = menu;
   vrHud.mesh.visible = xr && currentState === 'BATTLE';
   if (!menu) vrPage = 'main';
+  const guide = xr && !!ctx.selectedId && !(menu && vrPage === 'join');
+  const guideKey = `${ctx.selectedId}|${ctx.inputSource}`;
+  if (guide && (!vrGuide.mesh.visible || vrGuide.key !== guideKey)) { vrGuide.dirty = true; vrGuide.key = guideKey; }
+  vrGuide.mesh.visible = guide;
   pointers.update(menu);
   vrMenu.update(t);
   vrHud.update(t);
+  vrGuide.update(t);
 }
 
 document.getElementById('btn-webcam').addEventListener('click', async (e) => {
@@ -702,6 +763,7 @@ const stateHandlers = {
       const oppBody = combat.addFighter(oppMesh, ctx.opponent);
       combat.spawnRubble(14);
       keyboardPoseSource.domainStyle = def.id;
+      xrPoseSource.domainStyle = def.id; // which sign A / X makes on controllers
 
       const env = { lights: [hemi, key, rim], hide: [grid, ring] };
       domain = new DomainSystem({
