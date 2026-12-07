@@ -13,9 +13,9 @@ const versionCode = Math.round(parseFloat(versionName) * 10);
   const m = await core.TwaManifest.fromWebManifest(manifestUrl);
   m.isMetaQuest = true;
   m.minSdkVersion = 23;
-  // '2D': the game opens as a panel (HTML menus) and enters WebXR from a tap.
-  // 'immersive' would require the page to start VR on load, skipping the menus.
-  m.horizonOSAppMode = '2D';
+  // 'immersive' is the only mode where Horizon OS exposes WebXR to a PWA ('2D' reports
+  // immersive-vr unsupported). The page starts VR itself on load and has in-VR menus.
+  m.horizonOSAppMode = 'immersive';
   m.display = 'standalone';
   m.orientation = 'default';
   m.features = { ...m.features, horizonPlatformSDK: { enabled: true } };

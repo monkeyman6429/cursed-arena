@@ -25,7 +25,7 @@ const OP_JOIN = 226, OP_CREATE = 227;
 const ERR = Photon.LoadBalancing.Constants.ErrorCode;
 
 export const EV = { HELLO: 1, STATE: 2, HIT: 3, PUSH: 4, CAST: 5, DOMAIN: 6, KO: 7, BLOCK: 8 };
-const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I/O, which read like 1/0
+export const CODE_CHARS ='ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I/O, which read like 1/0
 
 /* =====================================================================
    LOBBY: connection, private rooms and the character handshake
