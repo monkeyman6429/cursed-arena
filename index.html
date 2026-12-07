@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cursed Arena: XR Prototype</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#05060a" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #05060a; }
+    #scene { position: fixed; inset: 0; }
+    .screen { transition: opacity .35s ease; }
+    .screen.hidden-state { opacity: 0; pointer-events: none; }
+    .char-card.selected { outline: 2px solid currentColor; transform: translateY(-4px); }
+    #VRButton { z-index: 50 !important; }
+  </style>
+</head>
+<body class="text-slate-100 font-sans select-none">
+
+  <!-- Three.js canvas always lives underneath the UI layers -->
+  <div id="scene"></div>
+  <!-- Full-screen flash used by domain expansion -->
+  <div id="flash" class="fixed inset-0 z-20 pointer-events-none opacity-0"></div>
+
+  <!-- ================= START SCREEN ================= -->
+  <section id="screen-start" class="screen absolute inset-0 z-10 flex flex-col items-center justify-center gap-8 bg-black/60">
+    <h1 class="text-5xl md:text-7xl font-black tracking-tight text-center">
+      CURSED <span class="text-violet-400">ARENA</span>
+    </h1>
+    <p class="text-slate-400 text-center max-w-md">WebXR prototype · VR controllers, XR hand tracking, or webcam gestures</p>
+    <button data-action="START" class="px-10 py-4 rounded-xl bg-violet-600 hover:bg-violet-500 font-bold text-lg">
+      Start
+    </button>
+    <p id="xr-support" class="text-xs text-slate-500"></p>
+    <p id="app-version" class="absolute bottom-3 right-4 text-xs text-slate-600"></p>
+  </section>
+
+  <!-- ================= CHARACTER SELECT ================= -->
+  <section id="screen-select" class="screen hidden-state absolute inset-0 z-10 flex flex-col items-center justify-center gap-6 bg-black/70 p-6">
+    <h2 class="text-3xl font-bold">Choose your sorcerer</h2>
+    <div id="roster" class="grid grid-cols-1 md:grid-cols-3 gap-4 w-full max-w-5xl"></div>
+    <div class="flex gap-3">
+      <button data-action="BACK" class="px-6 py-3 rounded-lg bg-slate-700 hover:bg-slate-600">Back</button>
+      <button id="btn-confirm" data-action="CONFIRM" disabled
+        class="px-8 py-3 rounded-lg bg-violet-600 hover:bg-violet-500 font-bold disabled:opacity-40 disabled:cursor-not-allowed">
+        Enter Arena
+      </button>
+    </div>
+  </section>
+
+  <!-- ================= BATTLE HUD ================= -->
+  <section id="screen-battle" class="screen hidden-state absolute inset-0 z-10 pointer-events-none">
+    <div class="flex justify-between p-4 gap-4">
+      <div class="w-80 space-y-1">
+        <div id="hud-p1-name" class="font-bold"></div>
+        <div class="h-3 bg-slate-800 rounded"><div id="hud-p1-hp" class="h-full bg-emerald-500 rounded" style="width:100%"></div></div>
+        <div class="h-2 bg-slate-800 rounded"><div id="hud-p1-ce" class="h-full bg-sky-400 rounded" style="width:100%"></div></div>
+      </div>
+      <div class="w-80 space-y-1 text-right">
+        <div id="hud-p2-name" class="font-bold"></div>
+        <div class="h-3 bg-slate-800 rounded"><div id="hud-p2-hp" class="h-full bg-rose-500 rounded ml-auto" style="width:100%"></div></div>
+        <div class="h-2 bg-slate-800 rounded"><div id="hud-p2-ce" class="h-full bg-sky-400 rounded ml-auto" style="width:100%"></div></div>
+      </div>
+    </div>
+    <div id="hud-dash" class="absolute top-1/3 inset-x-0 text-center text-5xl font-black text-violet-300 opacity-0 transition-opacity duration-300">CURSED DASH</div>
+    <div class="absolute bottom-4 left-4 text-xs text-slate-400 space-y-1">
+      <div>Input: <span id="hud-input">keyboard</span></div>
+      <div>Speed: <span id="hud-speed">0.0</span> m/s · swing <span id="hud-swing">0%</span></div>
+      <div>Hold W: pump arms · Space: two-hand thrust (dash, 10 CE) · Esc: leave</div>
+      <div>Gojo: hold Q = pinch (Blue) · hold F, release = fist→open (Red) · Sukuna: E = horizontal swing (Dismantle) · R = chop (Cleave) · Yuji: T = punch (Divergent Fist) · Y = late-clench punch (Black Flash)</div>
+      <div>Hold G: both hands form your domain sign</div>
+      <div class="text-slate-300">Hands: L <span id="hud-gl">—</span> · R <span id="hud-gr">—</span></div>
+      <div class="text-slate-300">Domain: <span id="hud-domain">—</span></div>
+      <div class="w-48 h-1.5 bg-slate-800 rounded"><div id="hud-charge" class="h-full bg-violet-400 rounded" style="width:0%"></div></div>
+      <div class="pointer-events-auto flex gap-2 pt-1">
+        <button id="btn-webcam" class="px-3 py-1 rounded bg-slate-800/80 hover:bg-slate-700">Use webcam hands</button>
+        <button id="btn-calibrate" class="px-3 py-1 rounded bg-slate-800/80 hover:bg-slate-700 hidden">Calibrate (hands at chest)</button>
+      </div>
+    </div>
+    <button data-action="EXIT" class="pointer-events-auto absolute bottom-4 right-4 px-4 py-2 rounded bg-slate-800/80 hover:bg-slate-700 text-sm">
+      Leave Arena
+    </button>
+  </section>
+
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+import {
+  HandLocomotion, XRHandSource, MediaPipeHandSource, KeyboardHandSource, AutoHandSource,
+} from './locomotion.js';
+import { CombatSystem, XRPoseSource, WebcamPoseSource, KeyboardPoseSource } from './combat.js';
+import { DomainSystem } from './domain.js';
+
+/* =====================================================================
+   1. CHARACTER DATA
+   Pure data, no rendering logic. Gesture ids are matched later by the
+   gesture recogniser (XR hand joints or a webcam hand-landmark model).
+   ===================================================================== */
+const CHARACTERS = [
+  {
+    id: 'gojo',
+    name: 'Satoru Gojo',
+    color: 0x7dd3fc,
+    tw: 'text-sky-300',
+    stats: { maxHP: 1000, maxCE: 1500, ceRegen: 12, moveSpeed: 1.0, defense: 1.2 },
+    passive: { id: 'infinity', name: 'Infinity', description: 'TODO: damage reduction while CE > threshold' },
+    attacks: [
+      // ceCost is for a full charge; partial charges pay proportionally
+      { id: 'blue',   name: 'Lapse: Blue',     ceCost: 150, damage: 90,  cooldown: 3, gesture: 'PINCH (right): hold to charge, release' },
+      { id: 'red',    name: 'Reversal: Red',   ceCost: 200, damage: 140, cooldown: 4, gesture: 'FIST → OPEN (right)' },
+      { id: 'purple', name: 'Hollow: Purple',  ceCost: 600, damage: 400, cooldown: 20, gesture: 'GESTURE_TWO_HAND_MERGE' },
+    ],
+    domain: {
+      id: 'unlimited_void', name: 'Unlimited Void',
+      ceCost: 1200, duration: 15, cooldown: 45,
+      style: 'void',
+      gesture: 'Both hands: middle crossed over index (hold)',
+      sureHit: { type: 'stun' },
+    },
+  },
+  {
+    id: 'sukuna',
+    name: 'Ryomen Sukuna',
+    color: 0xf43f5e,
+    tw: 'text-rose-400',
+    stats: { maxHP: 1200, maxCE: 1400, ceRegen: 10, moveSpeed: 1.0, defense: 1.0 },
+    passive: { id: 'rct', name: 'Reverse Cursed Technique', description: 'TODO: slow HP regen using CE' },
+    attacks: [
+      { id: 'dismantle', name: 'Dismantle', ceCost: 100, damage: 80,  cooldown: 2, gesture: 'BLADE + horizontal swing' },
+      // adaptive: Cleave also deals this fraction of the target's max HP
+      { id: 'cleave',    name: 'Cleave',    ceCost: 180, damage: 110, adaptive: 0.06, cooldown: 4, gesture: 'BLADE + overhead chop' },
+      { id: 'fuga',      name: 'Open: Flame Arrow', ceCost: 500, damage: 380, cooldown: 18, gesture: 'GESTURE_BOW_DRAW' },
+    ],
+    domain: {
+      id: 'malevolent_shrine', name: 'Malevolent Shrine',
+      ceCost: 1100, duration: 15, cooldown: 45,
+      style: 'shrine',
+      gesture: 'Enma mudra: palms together, index + pinky up (hold)',
+      sureHit: { type: 'slice', dps: 32 },   // base damage/s, CE-scaled at cast
+    },
+  },
+  {
+    id: 'yuji',
+    name: 'Yuji Itadori',
+    color: 0xf59e0b,
+    tw: 'text-amber-400',
+    stats: { maxHP: 1400, maxCE: 800, ceRegen: 8, moveSpeed: 1.2, defense: 1.0 },
+    passive: { id: 'body', name: 'Superhuman Physique', description: 'TODO: bonus melee damage, faster recovery' },
+    attacks: [
+      // Two hits: 40 % on contact, 60 % as a delayed cursed-energy wave
+      { id: 'divergent', name: 'Divergent Fist', ceCost: 60,  damage: 70,  cooldown: 1.0, gesture: 'Fast punch, fist already closed' },
+      { id: 'manji',     name: 'Manji Kick',     ceCost: 80,  damage: 90,  cooldown: 2,   gesture: 'TODO' },
+      // Same punch, clench at the last instant. 2.5× Divergent's damage; landing one opens "the zone"
+      { id: 'blackflash',name: 'Black Flash',    ceCost: 60,  damage: 175, cooldown: 1.0, gesture: 'Fast punch, clench at impact' },
+    ],
+    domain: null, // placeholder: no domain at baseline; UI shows "None"
+  },
+];
+
+/* =====================================================================
+   2. GAME CONTEXT (shared mutable data between states)
+   ===================================================================== */
+const ctx = {
+  selectedId: null,
+  player: null,     // runtime fighter instance
+  opponent: null,
+  inputSource: 'keyboard', // 'keyboard' | 'xr-controllers' | 'xr-hands' | 'webcam'
+};
+
+function createFighter(def) {
+  return { def, hp: def.stats.maxHP, ce: def.stats.maxCE, cooldowns: {}, domainActive: false };
+}
+
+/* =====================================================================
+   3. THREE.JS / WEBXR SCENE
+   ===================================================================== */
+const container = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05060a);
+scene.fog = new THREE.Fog(0x05060a, 15, 45);
+
+// Player rig: move the rig (not the camera) so XR head tracking stays intact.
+const rig = new THREE.Group();
+scene.add(rig);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 200);
+camera.position.set(0, 1.6, 0); // eye height for non-XR; XR overrides with real head pose
+rig.add(camera);
+
+// Lighting
+const hemi = new THREE.HemisphereLight(0x8899ff, 0x110a1a, 0.6);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xffffff, 1.4);
+key.position.set(6, 12, 4);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15 });
+scene.add(key);
+const rim = new THREE.PointLight(0x8b5cf6, 30, 30);
+rim.position.set(0, 4, -8);
+scene.add(rim);
+
+// Arena floor + boundary ring
+const ARENA_RADIUS = 12;
+const floor = new THREE.Mesh(
+  new THREE.CircleGeometry(ARENA_RADIUS, 64),
+  new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.85, metalness: 0.1 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const grid = new THREE.PolarGridHelper(ARENA_RADIUS, 16, 8, 64, 0x3b3b55, 0x23233a);
+grid.position.y = 0.002;
+scene.add(grid);
+
+const ring = new THREE.Mesh(
+  new THREE.TorusGeometry(ARENA_RADIUS, 0.06, 8, 128),
+  new THREE.MeshBasicMaterial({ color: 0x8b5cf6 })
+);
+ring.rotation.x = -Math.PI / 2;
+ring.position.y = 0.03;
+scene.add(ring);
+
+// Fighter placeholder meshes (swap for GLTF models later)
+function makeFighterMesh(color) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.35, 1.1, 8, 16),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.4, emissive: color, emissiveIntensity: 0.15 })
+  );
+  body.position.y = 0.9;
+  body.castShadow = true;
+  g.add(body);
+  return g;
+}
+const fighterRoot = new THREE.Group();
+scene.add(fighterRoot);
+
+// XR controllers + hands (rendered only during an XR session)
+const controllerModels = new XRControllerModelFactory();
+const handModels = new XRHandModelFactory();
+for (let i = 0; i < 2; i++) {
+  const grip = renderer.xr.getControllerGrip(i);
+  grip.add(controllerModels.createControllerModel(grip));
+  rig.add(grip);
+  const hand = renderer.xr.getHand(i);
+  hand.add(handModels.createHandModel(hand, 'mesh'));
+  rig.add(hand);
+  // Input-source detection: hands vs controllers
+  const ctrl = renderer.xr.getController(i);
+  ctrl.addEventListener('connected', (e) => {
+    ctx.inputSource = e.data.hand ? 'xr-hands' : 'xr-controllers';
+    document.getElementById('hud-input').textContent = ctx.inputSource;
+  });
+  rig.add(ctrl);
+}
+
+// VR button: created once, shown only in BATTLE
+const vrButton = VRButton.createButton(renderer, { optionalFeatures: ['hand-tracking', 'local-floor'] });
+vrButton.style.display = 'none';
+document.body.appendChild(vrButton);
+
+// Hand input sources. XR listens for controller/hand connections from the start;
+// the webcam is opt-in (button in the battle HUD).
+const xrHandSource = new XRHandSource(renderer, camera);
+const xrPoseSource = new XRPoseSource(renderer, camera, xrHandSource);
+let webcamSource = null;
+let keyboardSource = null;
+let keyboardPoseSource = null;
+let handInput = null;
+let poseInput = null;
+let locomotion = null;
+let combat = null;
+let domain = null;
+
+document.getElementById('btn-webcam').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = 'Starting webcam…';
+  try {
+    webcamSource = new MediaPipeHandSource(camera);
+    await webcamSource.start();
+    if (handInput) handInput.sources.splice(1, 0, webcamSource);
+    if (poseInput) poseInput.sources.splice(1, 0, new WebcamPoseSource(webcamSource, camera));
+    btn.textContent = 'Webcam on';
+    document.getElementById('btn-calibrate').classList.remove('hidden');
+  } catch (err) {
+    console.error(err);
+    webcamSource = null;
+    btn.disabled = false;
+    btn.textContent = 'Webcam failed: retry';
+  }
+});
+document.getElementById('btn-calibrate').addEventListener('click', () => webcamSource?.calibrate());
+
+function flashScreen(hex) {
+  const el = document.getElementById('flash');
+  el.style.transition = 'none';
+  el.style.background = `#${hex.toString(16).padStart(6, '0')}`;
+  el.style.opacity = 0.9;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    el.style.transition = 'opacity 0.9s ease-out';
+    el.style.opacity = 0;
+  }));
+}
+
+function flashDash(text) {
+  const el = document.getElementById('hud-dash');
+  el.textContent = text;
+  el.style.opacity = 1;
+  clearTimeout(flashDash.t);
+  flashDash.t = setTimeout(() => (el.style.opacity = 0), 400);
+}
+
+navigator.xr?.isSessionSupported('immersive-vr').then((ok) => {
+  document.getElementById('xr-support').textContent = ok
+    ? 'Immersive VR supported on this device'
+    : 'No VR headset detected: desktop / webcam mode';
+}) ?? (document.getElementById('xr-support').textContent = 'WebXR unavailable: desktop / webcam mode');
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+fetch('version.json', { cache: 'no-store' }).then((r) => r.json())
+  .then((v) => { document.getElementById('app-version').textContent = `v${v.versionName}`; })
+  .catch(() => {});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* =====================================================================
+   4. UI STATE MACHINE
+   Each state has enter/exit/update hooks. Transitions are a lookup table:
+   TRANSITIONS[currentState][event] -> nextState. Anything not in the
+   table is ignored, so illegal transitions can't happen.
+   ===================================================================== */
+const STATES = { START: 'START', SELECT: 'SELECT', BATTLE: 'BATTLE' };
+
+const TRANSITIONS = {
+  START:  { START: 'SELECT' },
+  SELECT: { BACK: 'START', CONFIRM: 'BATTLE' },
+  BATTLE: { EXIT: 'SELECT' },
+};
+
+const screens = {
+  START:  document.getElementById('screen-start'),
+  SELECT: document.getElementById('screen-select'),
+  BATTLE: document.getElementById('screen-battle'),
+};
+
+function showScreen(name) {
+  for (const [k, el] of Object.entries(screens)) el.classList.toggle('hidden-state', k !== name);
+}
+
+const stateHandlers = {
+  START: {
+    enter() { showScreen('START'); },
+    exit() {},
+    update(t) { orbitCamera(t, 14, 5); },
+  },
+
+  SELECT: {
+    enter() {
+      showScreen('SELECT');
+      renderRoster();
+    },
+    exit() {},
+    update(t) { orbitCamera(t, 9, 3); },
+  },
+
+  BATTLE: {
+    enter() {
+      showScreen('BATTLE');
+      const def = CHARACTERS.find((c) => c.id === ctx.selectedId);
+      const pool = CHARACTERS.filter((c) => c.id !== def.id);
+      const oppDef = pool[Math.floor(Math.random() * pool.length)];
+      ctx.player = createFighter(def);
+      ctx.opponent = createFighter(oppDef);
+
+      // Place opponent; player is the camera (first person)
+      const oppMesh = makeFighterMesh(oppDef.color);
+      oppMesh.position.set(0, 0, -4);
+      fighterRoot.add(oppMesh);
+
+      rig.position.set(0, 0, 2);
+      rig.rotation.set(0, 0, 0);
+      camera.position.set(0, 1.6, 0);
+      camera.lookAt(0, 1.4, -6);
+
+      document.getElementById('hud-p1-name').textContent = def.name;
+      document.getElementById('hud-p2-name').textContent = oppDef.name;
+      vrButton.style.display = '';
+      addEventListener('keydown', onBattleKey);
+      document.activeElement?.blur(); // so Space doesn't "click" a focused menu button
+
+      // Priority: XR hands/controllers → webcam (if started) → keyboard simulation
+      keyboardSource = new KeyboardHandSource(camera);
+      handInput = new AutoHandSource([xrHandSource, webcamSource, keyboardSource].filter(Boolean));
+      locomotion = new HandLocomotion({
+        rig,
+        source: handInput,
+        arenaRadius: ARENA_RADIUS,
+        spendCE: (amount) => {
+          if (ctx.player.ce < amount) return false;
+          ctx.player.ce -= amount;
+          return true;
+        },
+        onDash: () => flashDash('CURSED DASH'),
+        onDashDenied: () => flashDash('NOT ENOUGH CE'),
+      });
+
+      // Combat: same source priority, but full 21-joint hand poses
+      keyboardPoseSource = new KeyboardPoseSource(camera);
+      poseInput = new AutoHandSource([
+        xrPoseSource,
+        webcamSource && new WebcamPoseSource(webcamSource, camera),
+        keyboardPoseSource,
+      ].filter(Boolean));
+      combat = new CombatSystem({
+        scene, rig, camera,
+        player: ctx.player,
+        poseSource: poseInput,
+        arenaRadius: ARENA_RADIUS,
+        isLocomoting: () => locomotion.state.alternation > 0.5 && locomotion.state.swingRms > 0.6,
+        onCast: ({ attack, charge, blackFlash }) => {
+          if (blackFlash) flashScreen(0x000000);
+          flashDash(`${attack.name.toUpperCase()}${charge < 1 ? ` ${Math.round(charge * 100)}%` : ''}`);
+        },
+        onDenied: (attack, why) => flashDash(
+          why === 'ce' ? 'NOT ENOUGH CE' : why === 'infinity' ? 'BLOCKED BY INFINITY' : `${attack.name}: COOLDOWN`),
+        onHit: ({ amount, tick }) => { if (!tick) console.log(`Hit for ${Math.round(amount)}`); },
+        onKO: () => { flashDash('K.O.'); oppMesh.rotation.z = Math.PI / 2; },
+      });
+      const oppBody = combat.addFighter(oppMesh, ctx.opponent);
+      combat.spawnRubble(14);
+      keyboardPoseSource.domainStyle = def.id;
+
+      domain = new DomainSystem({
+        scene, rig, combat,
+        player: ctx.player,
+        target: oppBody,
+        env: { lights: [hemi, key, rim], hide: [grid, ring] },
+        onFlash: flashScreen,
+        onPhase: (phase, d) => {
+          if (phase === 'expanding') flashDash(`DOMAIN EXPANSION: ${d.name.toUpperCase()}`);
+          if (phase === 'denied') flashDash('NOT ENOUGH CE FOR DOMAIN');
+        },
+      });
+      updateHUD();
+    },
+    exit() {
+      removeEventListener('keydown', onBattleKey);
+      vrButton.style.display = 'none';
+      renderer.xr.getSession()?.end();
+      keyboardSource?.dispose();
+      keyboardPoseSource?.dispose();
+      locomotion?.dispose();
+      domain?.dispose();      // restores sky, fog, lights and hidden arena pieces if mid-domain
+      combat?.dispose();
+      keyboardSource = keyboardPoseSource = handInput = poseInput = locomotion = combat = domain = null;
+      fighterRoot.clear();
+      ctx.player = ctx.opponent = null;
+      camera.position.set(0, 1.6, 0);
+    },
+    update(t, dt) {
+      // CE regen (placeholder combat tick)
+      for (const f of [ctx.player, ctx.opponent]) {
+        f.ce = Math.min(f.def.stats.maxCE, f.ce + f.def.stats.ceRegen * dt);
+      }
+      locomotion.update(dt);
+      const s = locomotion.state;
+      document.getElementById('hud-input').textContent = handInput.active ?? 'none';
+      document.getElementById('hud-speed').textContent = s.speed.toFixed(1);
+      document.getElementById('hud-swing').textContent = `${Math.round(s.alternation * 100)}%`;
+      combat.update(dt);
+      domain.update(dt);
+      document.getElementById('hud-domain').textContent = domain.describe();
+      document.getElementById('hud-gl').textContent = combat.describeHand('left');
+      document.getElementById('hud-gr').textContent = combat.describeHand('right');
+      document.getElementById('hud-charge').style.width = `${Math.round(combat.chargeLevel * 100)}%`;
+      updateHUD();
+    },
+  },
+};
+
+let currentState = null;
+function transition(next) {
+  if (currentState) stateHandlers[currentState].exit();
+  currentState = next;
+  stateHandlers[next].enter();
+}
+function dispatch(event) {
+  const next = TRANSITIONS[currentState]?.[event];
+  if (!next) return console.warn(`Ignored event "${event}" in state ${currentState}`);
+  transition(next);
+}
+
+// Every button with data-action feeds the state machine
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-action]');
+  if (btn && !btn.disabled) dispatch(btn.dataset.action);
+});
+
+/* =====================================================================
+   5. UI HELPERS
+   ===================================================================== */
+function renderRoster() {
+  const roster = document.getElementById('roster');
+  const confirm = document.getElementById('btn-confirm');
+  roster.innerHTML = '';
+  confirm.disabled = !ctx.selectedId;
+
+  for (const c of CHARACTERS) {
+    const card = document.createElement('button');
+    card.className = `char-card ${c.tw} text-left p-5 rounded-xl bg-slate-900/90 border border-slate-700 transition`;
+    if (c.id === ctx.selectedId) card.classList.add('selected');
+    card.innerHTML = `
+      <div class="text-xl font-bold">${c.name}</div>
+      <div class="text-slate-300 text-sm mt-2 space-y-1">
+        <div>HP <b>${c.stats.maxHP}</b> · CE <b>${c.stats.maxCE}</b></div>
+        <div class="text-slate-400">Passive: ${c.passive.name}</div>
+        <div class="pt-2 text-slate-400">Attacks</div>
+        <ul class="text-xs text-slate-300">
+          ${c.attacks.map((a) => `<li>${a.name} <span class="text-slate-500">(${a.gesture})</span></li>`).join('')}
+        </ul>
+        <div class="pt-2 text-slate-400">Domain</div>
+        <div class="text-xs">${c.domain ? `${c.domain.name} <span class="text-slate-500">(${c.domain.gesture})</span>` : 'None'}</div>
+      </div>`;
+    card.addEventListener('click', () => {
+      ctx.selectedId = c.id;
+      renderRoster();
+    });
+    roster.appendChild(card);
+  }
+}
+
+function updateHUD() {
+  const pct = (v, m) => `${Math.max(0, (v / m) * 100)}%`;
+  const { player: p, opponent: o } = ctx;
+  if (!p) return;
+  document.getElementById('hud-p1-hp').style.width = pct(p.hp, p.def.stats.maxHP);
+  document.getElementById('hud-p1-ce').style.width = pct(p.ce, p.def.stats.maxCE);
+  document.getElementById('hud-p2-hp').style.width = pct(o.hp, o.def.stats.maxHP);
+  document.getElementById('hud-p2-ce').style.width = pct(o.ce, o.def.stats.maxCE);
+}
+
+function onBattleKey(e) {
+  if (e.key === 'Escape') dispatch('EXIT');
+  // Keyboard stand-in for gestures: 1/2/3 = attacks, D = domain
+  const idx = ['1', '2', '3'].indexOf(e.key);
+  if (idx >= 0) console.log('Attack:', ctx.player.def.attacks[idx]?.name);
+  if (e.key.toLowerCase() === 'd') console.log('Domain:', ctx.player.def.domain?.name ?? 'none');
+}
+
+function orbitCamera(t, radius, height) {
+  rig.position.set(0, 0, 0);
+  camera.position.set(Math.sin(t * 0.1) * radius, height, Math.cos(t * 0.1) * radius);
+  camera.lookAt(0, 1, 0);
+}
+
+/* =====================================================================
+   6. MAIN LOOP: setAnimationLoop is required for WebXR (it switches to
+   the headset's frame timing automatically during an XR session).
+   ===================================================================== */
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  const t = clock.elapsedTime;
+  stateHandlers[currentState]?.update(t, dt);
+  renderer.render(scene, camera);
+});
+
+transition(STATES.START);
+</script>
+</body>
+</html>
