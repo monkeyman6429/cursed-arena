@@ -23,6 +23,8 @@
     .screen.hidden-state { opacity: 0; pointer-events: none; }
     .char-card.selected { outline: 2px solid currentColor; transform: translateY(-4px); }
     #VRButton { z-index: 50 !important; }
+    #VRButton.vr-big { bottom: 40% !important; padding: 20px 36px !important; font-size: 22px !important;
+      font-weight: 800 !important; background: rgba(124,58,237,0.9) !important; border-color: #c4b5fd !important; }
   </style>
 </head>
 <body class="text-slate-100 font-sans select-none">
@@ -300,6 +302,21 @@ for (let i = 0; i < 2; i++) {
 const vrButton = VRButton.createButton(renderer, { optionalFeatures: ['hand-tracking', 'local-floor'] });
 vrButton.style.display = 'none';
 document.body.appendChild(vrButton);
+// Big and centred until the player is in VR, so it's easy to find on a headset.
+renderer.xr.addEventListener('sessionstart', () => vrButton.classList.remove('vr-big'));
+renderer.xr.addEventListener('sessionend', () => vrButton.classList.add('vr-big'));
+vrButton.classList.add('vr-big');
+
+// On a headset, "Practice vs Dummy" goes straight into VR: the tap is the user
+// gesture WebXR requires, so requestSession must run inside this click handler.
+let xrSupported = false;
+const XR_INIT = { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] };
+document.getElementById('btn-confirm').addEventListener('click', () => {
+  if (!xrSupported || renderer.xr.isPresenting) return;
+  navigator.xr.requestSession('immersive-vr', XR_INIT)
+    .then((s) => renderer.xr.setSession(s))
+    .catch((err) => console.warn('Auto VR entry failed; use the Enter VR button.', err));
+});
 
 // Hand input sources. XR listens for controller/hand connections from the start;
 // the webcam is opt-in (button in the battle HUD).
@@ -410,6 +427,7 @@ function flashDash(text) {
 }
 
 navigator.xr?.isSessionSupported('immersive-vr').then((ok) => {
+  xrSupported = ok;
   document.getElementById('xr-support').textContent = ok
     ? 'Immersive VR supported on this device'
     : 'No VR headset detected: desktop / webcam mode';
